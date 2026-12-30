@@ -65,7 +65,7 @@ function detail(b) {
   };
   $('detail').replaceChildren(
     el('div', { className: 'head' }, el('h2', { textContent: b.ref }), badge(b.status), button('Close', () => $('detail').close())),
-    el('dl', {}, ...[...FIELDS.map(([k, label]) => [label, b[k]]), ['Received', when(b.createdAt)]].filter(r => r[1]).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
+    el('dl', {}, ...[...FIELDS.map(([k, label]) => [label, b[k]]), ['Tracking ID', b.trackingId], ['Received', when(b.createdAt)]].filter(r => r[1]).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })])),
     el('h3', { textContent: 'Decision' }),
     note, place,
     el('div', { className: 'actions' }, button('Approve', () => set('Approved'), 'approve'), button('Reject', () => (note.value.trim() ? set('Rejected') : (say('Write the reason for rejection first.'), note.focus())), 'reject')),

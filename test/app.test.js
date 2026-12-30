@@ -53,9 +53,39 @@ test('a booking is saved, tracked, updated by staff and seen by the customer', a
   assert.equal(updated.data.emailed, true);
 
   const after_ = await call('/api/track', { ref, email: 'test@example.com' });
-  assert.deepEqual(after_.data.events.map(e => e.status), ['Pending', 'In Transit']);
+  assert.deepEqual(after_.data.history.map(e => e.status), ['In Transit', 'Pending']);
   assert.equal(after_.data.status, 'In Transit');
   assert.equal((await call('/api/staff/bookings', null, { Authorization: `Bearer ${token.slice(0, -1)}0x` })).status, 401);
+});
+
+test('a confirmed shipment gets a tracking ID and takes updates from connected software', async () => {
+  mails.length = 0;
+  const own = join(dir, 'x', 'b.json');
+  const store = fileStore(own);
+  const adapter = { parseWebhook: async ({ headers, raw }) => { if (headers['x-test'] !== 'ok') throw new Error('bad sender'); return JSON.parse(raw); } };
+  const s = createServer(createApp({ STAFF_PASSWORD: 'pw-for-tests' }, { store, adapter, statusMap: { sailed: 'In Transit' }, send: async m => (mails.push(m), true) }));
+  await new Promise(r => s.listen(0, r));
+  const keep = base;
+  base = `http://localhost:${s.address().port}`;
+  const { data: { ref } } = await call('/api/bookings', good);
+  const { data: { token } } = await call('/api/staff/login', { username: 'admin', password: 'pw-for-tests' });
+  const { data } = await call(`/api/staff/bookings/${ref}/events`, { status: 'Approved' }, { Authorization: `Bearer ${token}` });
+  const id = data.booking.trackingId;
+  assert.match(id, /^SBT-[A-Z2-9]{12}$/);
+  await store.saveShipment({ ...await store.findShipment('trackingId', id), externalId: 'EXT-1' });
+  const update = [{ externalId: 'EXT-1', externalStatus: 'Sailed', at: '2099-01-02T00:00:00Z', location: 'Arabian Sea', vessel: 'Test Vessel', eta: '2099-01-09' }];
+  assert.equal((await call('/api/integration/webhook', update)).status, 401);
+  assert.equal((await call('/api/integration/webhook', update, { 'x-test': 'ok' })).status, 200);
+  const sent = mails.length;
+  await call('/api/integration/webhook', update, { 'x-test': 'ok' });
+  assert.equal(mails.length, sent);
+  const seen = (await call('/api/track', { ref: id })).data;
+  assert.deepEqual([seen.status, seen.vessel, seen.eta, seen.location], ['In Transit', 'Test Vessel', '2099-01-09', 'Arabian Sea']);
+  assert.deepEqual(seen.history.map(h => h.status), ['In Transit', 'Approved', 'Pending']);
+  for (const secret of ['name', 'email', 'phone', 'cargo', 'externalId']) assert.equal(seen[secret], undefined);
+  assert.equal((await call('/api/track', { ref: 'SBT-AAAAAAAAAAAA' })).status, 404);
+  base = keep;
+  s.close();
 });
 
 test('bad input is refused with the fields named', async () => {

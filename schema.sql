@@ -17,14 +17,6 @@ create table booking_events (
 
 create index on booking_events (ref);
 
-create table staff_users (
-  username text primary key,
-  email text not null,
-  role text not null check (role in ('admin', 'staff')),
-  hash text not null
-);
-alter table staff_users enable row level security;
-
 -- Confirmed shipments, separate from booking requests. external_id is the ID in the external software.
 create table shipments (
   tracking_id text primary key,

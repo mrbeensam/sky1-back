@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createApp } from '../lib/app.js';
+import { syncService } from '../lib/integration/sync.js';
 import { fileStore, supabaseStore } from '../lib/store.js';
 
 const SITE = 'http://localhost:5173';
@@ -24,11 +25,11 @@ const call = async (path, body, headers = {}) => {
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'sb-'));
-  [server, base] = await start({ STAFF_PASSWORD: 'correct horse', STAFF_EMAIL: 'staff@example.com' });
+  [server, base] = await start({ STAFF_EMAIL: 'staff@example.com' });
 });
 after(async () => { server.close(); await rm(dir, { recursive: true, force: true }); });
 
-test('a booking is saved, tracked, updated by staff and seen by the customer', async () => {
+test('a booking is saved, emailed and visible only to its owner', async () => {
   const made = await call('/api/bookings', good);
   assert.equal(made.status, 201);
   assert.match(made.data.ref, /^SB-[A-Z2-9]{8}$/);
@@ -38,41 +39,21 @@ test('a booking is saved, tracked, updated by staff and seen by the customer', a
   const seen = await call('/api/track', { ref: ref.toLowerCase(), email: 'test@example.com' });
   assert.equal(seen.data.status, 'Pending');
   for (const secret of ['name', 'email', 'phone', 'cargo']) assert.equal(seen.data[secret], undefined);
-
   assert.equal((await call('/api/track', { ref, email: 'other@example.com' })).status, 404);
-  assert.equal((await call('/api/staff/bookings')).status, 401);
-  assert.equal((await call(`/api/staff/bookings/${ref}/events`, { status: 'Delivered' })).status, 401);
-  assert.equal((await call('/api/staff/login', { username: 'admin', password: 'wrong' })).status, 401);
-
-  const { data: { token } } = await call('/api/staff/login', { username: 'admin', password: 'correct horse' });
-  const auth = { Authorization: `Bearer ${token}` };
-  assert.equal((await call('/api/staff/bookings', null, auth)).data.bookings.length, 1);
-  assert.equal((await call(`/api/staff/bookings/${ref}/events`, { status: 'Teleported' }, auth)).status, 400);
-  assert.equal((await call(`/api/staff/bookings/SB-AAAAAAAA/events`, { status: 'In Transit' }, auth)).status, 404);
-  const updated = await call(`/api/staff/bookings/${ref}/events`, { status: 'In Transit', location: 'Chennai', notify: true }, auth);
-  assert.equal(updated.data.emailed, true);
-
-  const after_ = await call('/api/track', { ref, email: 'test@example.com' });
-  assert.deepEqual(after_.data.history.map(e => e.status), ['In Transit', 'Pending']);
-  assert.equal(after_.data.status, 'In Transit');
-  assert.equal((await call('/api/staff/bookings', null, { Authorization: `Bearer ${token.slice(0, -1)}0x` })).status, 401);
+  for (const path of ['/api/staff/bookings', '/admin/login', '/staff']) assert.equal((await call(path)).status, 404);
 });
 
 test('a confirmed shipment gets a tracking ID and takes updates from connected software', async () => {
-  mails.length = 0;
-  const own = join(dir, 'x', 'b.json');
-  const store = fileStore(own);
+  const store = fileStore(join(dir, 'x', 'b.json'));
+  const send = async m => (mails.push(m), true);
   const adapter = { parseWebhook: async ({ headers, raw }) => { if (headers['x-test'] !== 'ok') throw new Error('bad sender'); return JSON.parse(raw); } };
-  const s = createServer(createApp({ STAFF_PASSWORD: 'pw-for-tests' }, { store, adapter, statusMap: { sailed: 'In Transit' }, send: async m => (mails.push(m), true) }));
+  const s = createServer(createApp({}, { store, adapter, statusMap: { sailed: 'In Transit' }, send }));
   await new Promise(r => s.listen(0, r));
   const keep = base;
   base = `http://localhost:${s.address().port}`;
   const { data: { ref } } = await call('/api/bookings', good);
-  const { data: { token } } = await call('/api/staff/login', { username: 'admin', password: 'pw-for-tests' });
-  const { data } = await call(`/api/staff/bookings/${ref}/events`, { status: 'Approved' }, { Authorization: `Bearer ${token}` });
-  const id = data.booking.trackingId;
+  const id = await syncService({ store, send }).confirm(ref, 'EXT-1');
   assert.match(id, /^SBT-[A-Z2-9]{12}$/);
-  await store.saveShipment({ ...await store.findShipment('trackingId', id), externalId: 'EXT-1' });
   const update = [{ externalId: 'EXT-1', externalStatus: 'Sailed', at: '2099-01-02T00:00:00Z', location: 'Arabian Sea', vessel: 'Test Vessel', eta: '2099-01-09' }];
   assert.equal((await call('/api/integration/webhook', update)).status, 401);
   assert.equal((await call('/api/integration/webhook', update, { 'x-test': 'ok' })).status, 200);

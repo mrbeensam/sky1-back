@@ -1,17 +1,13 @@
 # Backend: bookings and shipment tracking
 
-Customers book and track on the website. Staff confirm bookings and add tracking updates at `/admin/login`.
+Customers book and track on the website. New bookings are emailed to `STAFF_EMAIL`.
+There is no admin login. Shipment updates will come from external software: see `INTEGRATION.md`.
 No packages to install; needs Node 22 or newer.
 
 ## Run on your computer
 
-1. `npm run dev` here (http://localhost:8787). Settings are in `.env`, including `STAFF_PASSWORD`.
+1. `npm run dev` here (http://localhost:8787). Settings are in `.env`.
 2. In `frontend/`, the file `.env.development.local` holds `VITE_API_URL=http://localhost:8787`. Run `npm run dev` there.
-3. Staff dashboard: http://localhost:8787/admin/login
-4. Create staff accounts: `node create-admin.js <username> <email> admin` (or `staff`; only admins can edit booking details).
-   Until the first account exists, sign in as `admin` with `STAFF_PASSWORD`.
-
-Online, set `ADMIN_URL` to the backend address (used in password reset links) and run the `staff_users` part of `schema.sql`.
 
 Bookings are saved in `data/bookings.json`. Emails are only printed in the terminal until Resend is set up.
 `npm test` runs the checks.
@@ -28,7 +24,5 @@ Not yet tried against real Supabase, Resend or Vercel accounts: test a booking e
 
 ## Limits
 
-- Only booking detail edits record which staff member made them.
+- Until the external software is connected, bookings stay `Pending`.
 - The attempt limit is counted per running copy, so it is weaker on hosts that run several.
-- The staff list shows the newest 1000 bookings.
-- The website's contact form does not use this backend; it still works as before.
